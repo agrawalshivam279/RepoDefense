@@ -27,6 +27,7 @@ from app.schemas.claim import (  # noqa: E402
     ClaimExtractionResponse,
     TechnicalClaim,
 )
+from app.security.secrets import redact_secrets  # noqa: E402
 
 logger = structlog.get_logger(__name__)
 
@@ -188,7 +189,7 @@ async def extract_technical_claims(text: str) -> ClaimExtractionResponse:
         )
 
     source_char_count = len(clean_text)
-    user_prompt = format_claim_extraction_user_prompt(clean_text)
+    user_prompt = format_claim_extraction_user_prompt(redact_secrets(clean_text))
     cleaned = await _call_llm_for_claims(user_prompt)
 
     claims: list[TechnicalClaim] = []

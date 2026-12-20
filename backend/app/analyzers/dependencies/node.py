@@ -19,6 +19,9 @@ def parse_package_json(
         logger.error("package_json_parse_failed", file_path=file_path, error=str(exc))
         return []
 
+    if not isinstance(data, dict):
+        return []
+
     sections = [
         ("dependencies", False),
         ("devDependencies", True),

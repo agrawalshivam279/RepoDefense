@@ -163,7 +163,7 @@ async def get_installation_repositories(
         )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to fetch repositories from GitHub App: {str(exc)}",
+            detail="Failed to fetch repositories from GitHub App.",
         )
 
     repo_items = [
@@ -205,10 +205,10 @@ async def create_private_project(
     # Ensure repository is accessible under this installation
     try:
         _, raw_repos = await list_installation_repositories(payload.installation_id)
-    except Exception as exc:
+    except Exception:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to verify repository with GitHub App: {str(exc)}",
+            detail="Failed to verify repository with GitHub App.",
         )
 
     target_name = payload.full_name.strip().lower()

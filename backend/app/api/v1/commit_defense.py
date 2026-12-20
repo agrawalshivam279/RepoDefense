@@ -157,71 +157,74 @@ async def submit_commit_defense_answer(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> CommitDefenseSessionState:
-    raw_session = await defense_store.get(session_id)
-    if not raw_session or not isinstance(raw_session, CommitDefenseSessionState):
-        raise HTTPException(
-            status.HTTP_404_NOT_FOUND, f"Commit defense session '{session_id}' not found."
-        )
-    session: CommitDefenseSessionState = raw_session
-    await verify_project_ownership(session.project_id, current_user.id, db)
-    if session.status == DefenseStage.SESSION_COMPLETED:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "This commit defense session has already been completed."
-        )
-
-    prog = session.questions[session.current_question_index]
-    diff_q = session.diff_questions[session.current_question_index]
-    ans = payload.answer
-    session.turns.append(DefenseTurn(role=TurnRole.CANDIDATE, content=ans, stage=session.status))
-
-    if session.status == DefenseStage.QUESTION_ACTIVE:
-        eval_out = await evaluate_candidate_defense(diff_q, ans)
-        prog.initial_defense, prog.defense_score, prog.feedback = (
-            ans,
-            eval_out.depth_score,
-            eval_out.feedback,
-        )
-        if eval_out.is_vague and prog.pushback_count < 1:
-            prog.pushback_count += 1
-            pb = (
-                eval_out.pushback_prompt
-                or f"Looking at `{diff_q.diff_file_path}`, what concrete mechanism drove this?"
+    async with defense_store.get_session_lock(session_id):
+        raw_session = await defense_store.get(session_id)
+        if not raw_session or not isinstance(raw_session, CommitDefenseSessionState):
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, f"Commit defense session '{session_id}' not found."
             )
-            prog.pushback_prompt = pb
-            prog.status = session.status = DefenseStage.PUSHBACK_ACTIVE
-            session.turns.append(
-                DefenseTurn(
-                    role=TurnRole.INTERVIEWER,
-                    content=f"{eval_out.feedback}\n\nPrincipal Engineer Pushback:\n{pb}",
-                    stage=DefenseStage.PUSHBACK_ACTIVE,
-                    metadata={"depth_score": eval_out.depth_score, "is_vague": True},
+        session: CommitDefenseSessionState = raw_session
+        await verify_project_ownership(session.project_id, current_user.id, db)
+        if session.status == DefenseStage.SESSION_COMPLETED:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "This commit defense session has already been completed."
+            )
+
+        prog = session.questions[session.current_question_index]
+        diff_q = session.diff_questions[session.current_question_index]
+        ans = payload.answer
+        session.turns.append(
+            DefenseTurn(role=TurnRole.CANDIDATE, content=ans, stage=session.status)
+        )
+
+        if session.status == DefenseStage.QUESTION_ACTIVE:
+            eval_out = await evaluate_candidate_defense(diff_q, ans)
+            prog.initial_defense, prog.defense_score, prog.feedback = (
+                ans,
+                eval_out.depth_score,
+                eval_out.feedback,
+            )
+            if eval_out.is_vague and prog.pushback_count < 1:
+                prog.pushback_count += 1
+                pb = (
+                    eval_out.pushback_prompt
+                    or f"Looking at `{diff_q.diff_file_path}`, what concrete mechanism drove this?"
                 )
-            )
-        else:
+                prog.pushback_prompt = pb
+                prog.status = session.status = DefenseStage.PUSHBACK_ACTIVE
+                session.turns.append(
+                    DefenseTurn(
+                        role=TurnRole.INTERVIEWER,
+                        content=f"{eval_out.feedback}\n\nPrincipal Engineer Pushback:\n{pb}",
+                        stage=DefenseStage.PUSHBACK_ACTIVE,
+                        metadata={"depth_score": eval_out.depth_score, "is_vague": True},
+                    )
+                )
+            else:
+                _apply_commit_branch(session, prog, eval_out)
+
+        elif session.status == DefenseStage.PUSHBACK_ACTIVE:
+            prog.pushback_response = ans
+            eval_out = await evaluate_candidate_defense(diff_q, ans)
+            prog.defense_score, prog.feedback = eval_out.depth_score, eval_out.feedback
             _apply_commit_branch(session, prog, eval_out)
 
-    elif session.status == DefenseStage.PUSHBACK_ACTIVE:
-        prog.pushback_response = ans
-        eval_out = await evaluate_candidate_defense(diff_q, ans)
-        prog.defense_score, prog.feedback = eval_out.depth_score, eval_out.feedback
-        _apply_commit_branch(session, prog, eval_out)
+        elif session.status in (DefenseStage.STRESS_TEST_ACTIVE, DefenseStage.MENTOR_ACTIVE):
+            is_stress = session.status == DefenseStage.STRESS_TEST_ACTIVE
+            prompt_ctx = (
+                prog.stress_test_prompt if is_stress else prog.retest_question
+            ) or diff_q.question_text
+            await _handle_commit_secondary(session, prog, ans, prompt_ctx, is_stress=is_stress)
 
-    elif session.status in (DefenseStage.STRESS_TEST_ACTIVE, DefenseStage.MENTOR_ACTIVE):
-        is_stress = session.status == DefenseStage.STRESS_TEST_ACTIVE
-        prompt_ctx = (
-            prog.stress_test_prompt if is_stress else prog.retest_question
-        ) or diff_q.question_text
-        await _handle_commit_secondary(session, prog, ans, prompt_ctx, is_stress=is_stress)
+        else:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"Cannot submit an answer in session state '{session.status}'.",
+            )
 
-    else:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            f"Cannot submit an answer in session state '{session.status}'.",
-        )
-
-    session.updated_at = datetime.now(timezone.utc).isoformat()
-    await defense_store.save(session)
-    return session
+        session.updated_at = datetime.now(timezone.utc).isoformat()
+        await defense_store.save(session)
+        return session
 
 
 @router.post(

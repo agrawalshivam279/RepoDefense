@@ -14,6 +14,7 @@ import litellm  # noqa: E402
 litellm.telemetry = False
 litellm.drop_params = True
 
+from app.ai.arch_defense_generator import resolve_llm_credentials  # noqa: E402
 from app.ai.fallbacks import (  # noqa: E402
     build_deterministic_fallback_evaluation,
     build_deterministic_fallback_secondary,
@@ -43,14 +44,14 @@ async def evaluate_candidate_defense(
 ) -> EvaluationOutput:
     """Evaluates an initial defense answer against question evidence via LiteLLM."""
     effective_model = model if model is not None else settings.LLM_MODEL
-    effective_key = api_key if api_key is not None else settings.FREELLMAPI_API_KEY
-    effective_base_url = base_url if base_url is not None else settings.FREELLMAPI_BASE_URL
-    timeout = timeout_seconds or settings.LLM_TIMEOUT_SECONDS
+    creds = resolve_llm_credentials(api_key, base_url)
+    timeout = timeout_seconds if timeout_seconds is not None else settings.LLM_TIMEOUT_SECONDS
     retries = max_retries if max_retries is not None else settings.LLM_MAX_RETRIES
 
-    if not effective_key:
+    if creds is None:
         logger.warning("llm_api_key_not_configured_for_evaluation")
         return build_deterministic_fallback_evaluation(question, candidate_answer)
+    effective_key, effective_base_url = creds
 
     user_prompt = format_defense_evaluation_user_prompt(
         question_text=question.question_text,
@@ -137,13 +138,13 @@ async def evaluate_secondary_turn(
 ) -> SecondaryEvaluationOutput:
     """Evaluates a candidate's follow-up stress-test or re-test response."""
     effective_model = model if model is not None else settings.LLM_MODEL
-    effective_key = api_key if api_key is not None else settings.FREELLMAPI_API_KEY
-    effective_base_url = base_url if base_url is not None else settings.FREELLMAPI_BASE_URL
-    timeout = timeout_seconds or settings.LLM_TIMEOUT_SECONDS
+    creds = resolve_llm_credentials(api_key, base_url)
+    timeout = timeout_seconds if timeout_seconds is not None else settings.LLM_TIMEOUT_SECONDS
     retries = max_retries if max_retries is not None else settings.LLM_MAX_RETRIES
 
-    if not effective_key:
+    if creds is None:
         return build_deterministic_fallback_secondary(context_prompt, candidate_answer)
+    effective_key, effective_base_url = creds
 
     user_prompt = format_secondary_evaluation_user_prompt(
         context_prompt=context_prompt,

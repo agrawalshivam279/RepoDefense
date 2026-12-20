@@ -1,4 +1,5 @@
 import os
+import stat as stat_mod
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -192,8 +193,11 @@ def sanitize_workspace(
             safe_file = validate_safe_path(resolved_root, file_path)
 
             try:
-                stat = safe_file.stat()
-                file_size = stat.st_size
+                st = safe_file.stat()
+                if not stat_mod.S_ISREG(st.st_mode):
+                    skipped_disallowed += 1
+                    continue
+                file_size = st.st_size
             except OSError:
                 continue
 

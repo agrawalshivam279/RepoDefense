@@ -5,8 +5,9 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.core.config import validate_llm_base_url
 from app.schemas.question import GroundedQuestion
 
 
@@ -155,6 +156,11 @@ class StartDefenseRequest(BaseModel):
     api_key: Optional[str] = Field(default=None, description="Optional LLM API key override")
     base_url: Optional[str] = Field(default=None, description="Optional LLM base URL override")
 
+    @field_validator("base_url")
+    @classmethod
+    def _validate_base_url(cls, value: Optional[str]) -> Optional[str]:
+        return validate_llm_base_url(value)
+
 
 class SubmitAnswerRequest(BaseModel):
     """Payload submitted by a candidate defending their code or answering a stress test."""
@@ -168,6 +174,11 @@ class SubmitAnswerRequest(BaseModel):
     model: Optional[str] = Field(default=None, description="Optional LLM model override")
     api_key: Optional[str] = Field(default=None, description="Optional LLM API key override")
     base_url: Optional[str] = Field(default=None, description="Optional LLM base URL override")
+
+    @field_validator("base_url")
+    @classmethod
+    def _validate_base_url(cls, value: Optional[str]) -> Optional[str]:
+        return validate_llm_base_url(value)
 
 
 class EvaluationOutput(BaseModel):

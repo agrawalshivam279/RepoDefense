@@ -2,6 +2,7 @@
 
 import io
 import json
+import uuid
 from unittest.mock import AsyncMock, patch
 
 import pypdf
@@ -15,7 +16,9 @@ from app.ai.claim_extractor import (
     extract_technical_claims,
     extract_text_from_pdf,
 )
+from app.core.security import get_current_user
 from app.main import app
+from app.models.project import User
 from app.schemas.claim import (
     ClaimCategory,
     ClaimExtractionRequest,
@@ -152,64 +155,109 @@ async def test_extract_technical_claims_fallback_on_llm_failure():
         assert res.claims[0].category in [ClaimCategory.SCALABILITY, ClaimCategory.ARCHITECTURE]
 
 
+def _mock_user() -> User:
+    return User(id=uuid.uuid4(), email="claims-tester@example.com")
+
+
 @pytest.mark.anyio
 async def test_claims_extract_api_endpoint_success():
     """Verify POST /api/v1/claims/extract processes JSON payload successfully."""
     payload = {
         "text": "Architected distributed caching with Redis and PostgreSQL handling 5k ops/sec."
     }
-    with patch(
-        "app.ai.claim_extractor._call_llm_for_claims", new_callable=AsyncMock
-    ) as mock_llm:
-        mock_llm.return_value = None  # Force fallback
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-            res = await ac.post("/api/v1/claims/extract", json=payload)
-            assert res.status_code == 200
-            data = res.json()
-            assert data["total_claims"] >= 1
-            assert "Redis" in data["technologies_detected"]
+    saved = dict(app.dependency_overrides)
+    app.dependency_overrides[get_current_user] = _mock_user
+    try:
+        with patch(
+            "app.ai.claim_extractor._call_llm_for_claims", new_callable=AsyncMock
+        ) as mock_llm:
+            mock_llm.return_value = None  # Force fallback
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+                res = await ac.post("/api/v1/claims/extract", json=payload)
+                assert res.status_code == 200
+                data = res.json()
+                assert data["total_claims"] >= 1
+                assert "Redis" in data["technologies_detected"]
+    finally:
+        app.dependency_overrides = saved
 
 
 @pytest.mark.anyio
 async def test_claims_extract_api_endpoint_validation():
     """Verify POST /api/v1/claims/extract validates payload text."""
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        res = await ac.post("/api/v1/claims/extract", json={"text": ""})
-        assert res.status_code == 422
+    saved = dict(app.dependency_overrides)
+    app.dependency_overrides[get_current_user] = _mock_user
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            res = await ac.post("/api/v1/claims/extract", json={"text": ""})
+            assert res.status_code == 422
+    finally:
+        app.dependency_overrides = saved
 
 
 @pytest.mark.anyio
 async def test_claims_upload_endpoint_form_text():
     """Verify POST /api/v1/claims/upload accepts multipart form text."""
-    with patch(
-        "app.ai.claim_extractor._call_llm_for_claims", new_callable=AsyncMock
-    ) as mock_llm:
-        mock_llm.return_value = None  # Force fallback
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-            res = await ac.post(
-                "/api/v1/claims/upload",
-                data={"text": "Engineered microservices using Docker, Kubernetes, and Go."},
-            )
-            assert res.status_code == 200
-            data = res.json()
-            assert data["total_claims"] >= 1
-            assert "Docker" in data["technologies_detected"]
+    saved = dict(app.dependency_overrides)
+    app.dependency_overrides[get_current_user] = _mock_user
+    try:
+        with patch(
+            "app.ai.claim_extractor._call_llm_for_claims", new_callable=AsyncMock
+        ) as mock_llm:
+            mock_llm.return_value = None  # Force fallback
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+                res = await ac.post(
+                    "/api/v1/claims/upload",
+                    data={"text": "Engineered microservices using Docker, Kubernetes, and Go."},
+                )
+                assert res.status_code == 200
+                data = res.json()
+                assert data["total_claims"] >= 1
+                assert "Docker" in data["technologies_detected"]
+    finally:
+        app.dependency_overrides = saved
 
 
 @pytest.mark.anyio
 async def test_claims_upload_endpoint_invalid_file():
     """Verify POST /api/v1/claims/upload rejects non-PDF file uploads."""
     files = {"file": ("resume.txt", b"plain text content", "text/plain")}
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        res = await ac.post("/api/v1/claims/upload", files=files)
-        assert res.status_code == 400
-        assert "PDF document" in res.json()["detail"]
+    saved = dict(app.dependency_overrides)
+    app.dependency_overrides[get_current_user] = _mock_user
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            res = await ac.post("/api/v1/claims/upload", files=files)
+            assert res.status_code == 400
+            assert "PDF document" in res.json()["detail"]
+    finally:
+        app.dependency_overrides = saved
 
 
 @pytest.mark.anyio
 async def test_claims_upload_endpoint_missing_input():
     """Verify POST /api/v1/claims/upload rejects requests without file or text."""
+    saved = dict(app.dependency_overrides)
+    app.dependency_overrides[get_current_user] = _mock_user
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            res = await ac.post("/api/v1/claims/upload")
+            assert res.status_code == 400
+            assert "Either a PDF file upload or text content" in res.json()["detail"]
+    finally:
+        app.dependency_overrides = saved
+
+
+@pytest.mark.anyio
+async def test_claims_endpoints_require_auth():
+    """Verify /claims/extract and /claims/upload reject unauthenticated requests."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        res = await ac.post("/api/v1/claims/upload")
-        assert res.status_code == 400
-        assert "Either a PDF file upload or text content" in res.json()["detail"]
+        r1 = await ac.post(
+            "/api/v1/claims/extract",
+            json={"text": "Built distributed APIs with FastAPI and Postgres."},
+        )
+        r2 = await ac.post(
+            "/api/v1/claims/upload",
+            data={"text": "Built distributed APIs with FastAPI and Postgres."},
+        )
+        assert r1.status_code in (401, 403)
+        assert r2.status_code in (401, 403)

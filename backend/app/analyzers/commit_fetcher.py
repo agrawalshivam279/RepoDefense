@@ -43,12 +43,24 @@ def parse_github_commit_url_or_sha(
     val = input_val.strip()
     match = COMMIT_URL_REGEX.match(val)
     if match:
-        return match.group(1), match.group(2), match.group(3)
+        owner, repo, sha = match.group(1), match.group(2), match.group(3)
+        if owner in {".", ".."} or repo in {".", ".."}:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid GitHub repository owner or name.",
+            )
+        return owner, repo, sha
 
     if COMMIT_SHA_REGEX.match(val) and project_github_url:
         proj_match = PROJECT_REPO_REGEX.match(project_github_url.strip())
         if proj_match:
-            return proj_match.group(1), proj_match.group(2), val
+            owner, repo = proj_match.group(1), proj_match.group(2)
+            if owner in {".", ".."} or repo in {".", ".."}:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid GitHub repository owner or name.",
+                )
+            return owner, repo, val
 
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
@@ -95,9 +107,10 @@ async def fetch_github_commit_data(
                 f"GitHub API error fetching commit diff: {diff_res.status_code}",
             )
     except httpx.RequestError as exc:
+        logger.warning("github_commit_fetch_network_error", error=str(exc))
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY,
-            f"Network error connecting to GitHub: {exc}",
+            "Network error connecting to GitHub.",
         ) from exc
     finally:
         if client is None:

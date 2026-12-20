@@ -37,8 +37,10 @@ def parse_dockerfile(
         if stage_name:
             is_dev = any(dev_token in stage_name for dev_token in ("build", "test", "dev", "lint"))
 
-        if ":" in img_spec:
-            pkg_name, version = img_spec.split(":", 1)
+        last_colon = img_spec.rfind(":")
+        last_slash = img_spec.rfind("/")
+        if last_colon > last_slash:
+            pkg_name, version = img_spec[:last_colon], img_spec[last_colon + 1 :]
         else:
             pkg_name, version = img_spec, "latest"
 
@@ -60,6 +62,9 @@ def parse_docker_compose(
     file_path: str = "docker-compose.yml",
 ) -> list[DependencyMetadata]:
     """Parses service images and build targets from docker-compose.yml."""
+    if len(content) > 512 * 1024:
+        logger.warning("docker_compose_too_large", file_path=file_path, size=len(content))
+        return []
     dependencies: list[DependencyMetadata] = []
     try:
         data = yaml.safe_load(content)
@@ -81,8 +86,10 @@ def parse_docker_compose(
         image = service_config.get("image")
         if image and isinstance(image, str):
             clean_img = image.strip()
-            if ":" in clean_img:
-                pkg_name, version = clean_img.split(":", 1)
+            last_colon = clean_img.rfind(":")
+            last_slash = clean_img.rfind("/")
+            if last_colon > last_slash:
+                pkg_name, version = clean_img[:last_colon], clean_img[last_colon + 1 :]
             else:
                 pkg_name, version = clean_img, "latest"
 
@@ -113,6 +120,9 @@ def parse_github_actions_workflow(
     file_path: str,
 ) -> list[DependencyMetadata]:
     """Parses external GitHub Actions used in workflow steps."""
+    if len(content) > 512 * 1024:
+        logger.warning("github_actions_too_large", file_path=file_path, size=len(content))
+        return []
     dependencies: list[DependencyMetadata] = []
     seen: set[tuple[str, str]] = set()
 

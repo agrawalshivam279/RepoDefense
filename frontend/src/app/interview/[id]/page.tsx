@@ -218,7 +218,7 @@ export default function DefenseInterviewPage() {
           </div>
           <div className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 border border-emerald-500/30 text-emerald-400 font-mono text-base font-bold shadow-md">
             <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-            <span>Overall Score: {session?.overall_score?.toFixed(1) ?? "8.0"} / 10.0</span>
+            <span>Overall Score: {session?.overall_score != null ? session.overall_score.toFixed(1) : "N/A"} / 10.0</span>
           </div>
           <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
             <Link

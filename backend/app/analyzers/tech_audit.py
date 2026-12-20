@@ -158,9 +158,18 @@ def audit_dependency(
         rule_v = _VERSION_RULES[pkg_clean]
         min_v = rule_v["min_version"]  # tuple of (major, minor, patch)
         parsed = parse_semver(version)
+        stripped = (version or "").strip()
+        is_upper_bound = stripped.startswith("<") and not stripped.startswith("<=")
+        is_lte_below = stripped.startswith("<=") and parsed is not None and parsed < min_v  # type: ignore
+        is_lt_at_or_below = is_upper_bound and parsed is not None and parsed <= min_v  # type: ignore
 
-        # If version is missing, or parsed version is strictly below minimum required version
-        if parsed is None or parsed < min_v:  # type: ignore
+        # Flag missing, strictly lower, or upper-bound constraints that forbid min_version
+        if (
+            parsed is None
+            or parsed < min_v  # type: ignore
+            or is_lte_below
+            or is_lt_at_or_below
+        ):
             return AuditedDependencyItem(
                 name=name,
                 version=version,

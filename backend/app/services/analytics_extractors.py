@@ -178,7 +178,8 @@ async def collect_samples_for_projects(
         (target_arch.values(), _extract_arch_sample),
     )
     for iterable, fn in extractors:
-        for sess in iterable:
+        for item in iterable:
+            sess = item[1] if isinstance(item, tuple) and len(item) == 2 else item
             if str(getattr(sess, "project_id", "")) in allowed_project_ids:
                 samples.append(fn(sess))
     return samples

@@ -104,7 +104,7 @@ async def test_generate_project_summary_empty_key_fallback():
         total_lines=200,
     )
 
-    summary = await generate_project_summary(meta, api_key="", base_url="")
+    summary = await generate_project_summary(meta, api_key="", base_url=None)
     assert isinstance(summary, ProjectSummary)
     assert summary.title == "offline-project Codebase Overview"
 
@@ -150,7 +150,7 @@ async def test_generate_project_summary_mock_success():
         summary = await generate_project_summary(
             meta=meta,
             api_key="test-key",
-            base_url="https://api.freellmapi.com/v1",
+            base_url="https://api.openai.com/v1",
         )
 
         assert mock_acompletion.await_count == 1

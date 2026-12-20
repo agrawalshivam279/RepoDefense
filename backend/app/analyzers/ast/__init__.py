@@ -1,3 +1,4 @@
+import threading
 import uuid
 from pathlib import Path
 from typing import Optional, Sequence
@@ -9,6 +10,7 @@ from app.analyzers.ast.base import BaseASTParser, SymbolMetadata
 from app.analyzers.ast.python import PythonASTParser
 from app.analyzers.ast.typescript import TypeScriptASTParser
 from app.models.analysis import AnalyzedFile, CodeSymbol
+from app.security.sanitizer import MAX_FILE_SIZE_BYTES
 
 logger = structlog.get_logger(__name__)
 
@@ -18,6 +20,7 @@ _PARSER_REGISTRY: dict[str, BaseASTParser] = {
     "TypeScript": TypeScriptASTParser(),
     "JavaScript": TypeScriptASTParser(),
 }
+_PARSER_LOCK = threading.Lock()
 
 
 def get_ast_parser(language: str) -> Optional[BaseASTParser]:
@@ -33,7 +36,8 @@ def extract_code_symbols(code_bytes: bytes, language: str) -> list[SymbolMetadat
     parser = get_ast_parser(language)
     if not parser:
         return []
-    return parser.parse(code_bytes)
+    with _PARSER_LOCK:
+        return parser.parse(code_bytes)
 
 
 async def persist_code_symbols(
@@ -95,6 +99,9 @@ async def extract_and_persist_file_symbols(
         return []
 
     try:
+        if file_path.stat().st_size > MAX_FILE_SIZE_BYTES:
+            logger.warning("file_too_large_for_ast", path=str(file_path))
+            return []
         code_bytes = file_path.read_bytes()
     except Exception as exc:
         logger.error("file_read_failed_for_ast", path=str(file_path), error=str(exc))

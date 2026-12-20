@@ -1,6 +1,7 @@
 """Deterministic Git blame porcelain parser for code symbol and line ownership attribution."""
 
 import asyncio
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -61,6 +62,14 @@ async def parse_file_blame(
 
     cmd = [
         "git",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.pager=cat",
+        "-c",
+        "diff.external=",
         "-C",
         str(repo_dir),
         "blame",
@@ -69,14 +78,22 @@ async def parse_file_blame(
         rel_file_path,
     ]
 
+    proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1"},
         )
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
+        if proc is not None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except ProcessLookupError:
+                pass
         logger.warning("git_blame_timeout", file=rel_file_path, timeout=timeout)
         return None
     except Exception as exc:
@@ -186,11 +203,7 @@ def compute_range_attribution(
             name, count = author_counts[email_key]
             author_counts[email_key] = (name, count + 1)
 
-        if norm_candidate and (
-            norm_candidate == email_key
-            or norm_candidate in email_key
-            or email_key in norm_candidate
-        ):
+        if norm_candidate and email_key and norm_candidate == email_key:
             candidate_lines += 1
 
     if total_found == 0:

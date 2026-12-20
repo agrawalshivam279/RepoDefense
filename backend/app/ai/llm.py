@@ -4,7 +4,7 @@ import asyncio
 import json
 import os
 import re
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import structlog
 
@@ -25,7 +25,7 @@ from app.ai.prompts import (  # noqa: E402
     format_project_summary_user_prompt,
     format_question_generation_user_prompt,
 )
-from app.core.config import settings  # noqa: E402
+from app.core.config import settings, validate_llm_base_url  # noqa: E402
 from app.schemas.question import (  # noqa: E402
     GroundedQuestion,
     QuestionGenerationInput,
@@ -35,6 +35,19 @@ from app.schemas.summary import ProjectSummary, ProjectSummaryInput  # noqa: E40
 logger = structlog.get_logger(__name__)
 
 _JSON_BLOCK_PATTERN = re.compile(r"^```(?:json)?\s*([\s\S]*?)\s*```$", re.IGNORECASE)
+
+
+def resolve_llm_credentials(
+    api_key: Optional[str], base_url: Optional[str]
+) -> Optional[Tuple[str, str]]:
+    """Validate optional overrides and return (key, base_url), or None for offline fallback."""
+    validated_base = validate_llm_base_url(base_url)
+    cleaned_key = api_key.strip() if api_key is not None else None
+    if validated_base is not None and not cleaned_key:
+        return None
+    key = cleaned_key if api_key is not None else settings.FREELLMAPI_API_KEY
+    base = validated_base or settings.FREELLMAPI_BASE_URL
+    return (key, base) if key else None
 
 
 def clean_json_response(raw_text: str) -> str:
@@ -56,14 +69,14 @@ async def generate_project_summary(
 ) -> ProjectSummary:
     """Generates an evidence-grounded ProjectSummary via LiteLLM with retries and fallback."""
     effective_model = model if model is not None else settings.LLM_MODEL
-    effective_key = api_key if api_key is not None else settings.FREELLMAPI_API_KEY
-    effective_base_url = base_url if base_url is not None else settings.FREELLMAPI_BASE_URL
-    timeout = timeout_seconds or settings.LLM_TIMEOUT_SECONDS
+    creds = resolve_llm_credentials(api_key, base_url)
+    timeout = timeout_seconds if timeout_seconds is not None else settings.LLM_TIMEOUT_SECONDS
     retries = max_retries if max_retries is not None else settings.LLM_MAX_RETRIES
 
-    if not effective_key:
+    if creds is None:
         logger.warning("llm_api_key_not_configured_using_fallback", project=meta.project_name)
         return build_deterministic_fallback_summary(meta)
+    effective_key, effective_base_url = creds
 
     user_prompt = format_project_summary_user_prompt(meta)
     messages = [
@@ -144,14 +157,14 @@ async def generate_grounded_questions(
 ) -> List[GroundedQuestion]:
     """Generates evidence-grounded interview questions via LiteLLM with retries and fallback."""
     effective_model = model if model is not None else settings.LLM_MODEL
-    effective_key = api_key if api_key is not None else settings.FREELLMAPI_API_KEY
-    effective_base_url = base_url if base_url is not None else settings.FREELLMAPI_BASE_URL
-    timeout = timeout_seconds or settings.LLM_TIMEOUT_SECONDS
+    creds = resolve_llm_credentials(api_key, base_url)
+    timeout = timeout_seconds if timeout_seconds is not None else settings.LLM_TIMEOUT_SECONDS
     retries = max_retries if max_retries is not None else settings.LLM_MAX_RETRIES
 
-    if not effective_key:
+    if creds is None:
         logger.warning("llm_api_key_not_configured_for_questions", project=input_data.project_name)
         return build_deterministic_fallback_questions(input_data)
+    effective_key, effective_base_url = creds
 
     user_prompt = format_question_generation_user_prompt(input_data)
     messages = [

@@ -42,6 +42,8 @@ class ProjectCreate(BaseModel):
         owner, repo = match.groups()
         if repo.endswith(".git"):
             repo = repo[:-4]
+        if owner in {".", ".."} or repo in {".", "..", ""}:
+            raise ValueError("Invalid GitHub repository owner or name")
         return f"https://github.com/{owner}/{repo}"
 
     def get_normalized_name(self) -> str:

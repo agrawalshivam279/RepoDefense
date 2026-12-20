@@ -31,10 +31,16 @@ class DiffParsingError(ValueError):
 def _sanitize_path(raw_path: str) -> str:
     """Sanitizes file paths extracted from diff headers to prevent traversal attacks."""
     clean = raw_path.strip().replace("\\", "/")
+    if "\x00" in clean:
+        raise DiffParsingError(f"Null byte detected in diff path: {raw_path}")
+    if clean.startswith('"') and clean.endswith('"') and len(clean) >= 2:
+        clean = clean[1:-1]
     if clean.startswith("a/") or clean.startswith("b/"):
         clean = clean[2:]
     if clean.startswith("/dev/null"):
         return "/dev/null"
+    if len(clean) >= 2 and clean[1] == ":" and clean[0].isalpha():
+        raise DiffParsingError(f"Absolute drive path detected in diff path: {raw_path}")
     # Prevent traversal escape
     parts = clean.split("/")
     if any(p == ".." or p.startswith("~") for p in parts):
@@ -64,7 +70,7 @@ def parse_unified_diff(diff_text: str) -> List[ParsedFileDiff]:
     if not diff_text or not diff_text.strip():
         return []
 
-    if len(diff_text.encode("utf-8")) > MAX_DIFF_BYTES:
+    if len(diff_text) > MAX_DIFF_BYTES or len(diff_text.encode("utf-8")) > MAX_DIFF_BYTES:
         raise DiffParsingError(f"Diff exceeds maximum payload size of {MAX_DIFF_BYTES} bytes.")
 
     lines = diff_text.splitlines()
@@ -128,7 +134,7 @@ def parse_unified_diff(diff_text: str) -> List[ParsedFileDiff]:
         elif line.startswith("rename to"):
             current_file.new_path = _sanitize_path(line[9:])
             current_file.status = FileChangeStatus.RENAMED
-        elif line.startswith("Binary files ") or "differ" in line:
+        elif line.startswith("Binary files ") and line.endswith(" differ"):
             current_file.is_binary = True
             current_file.status = FileChangeStatus.BINARY
 

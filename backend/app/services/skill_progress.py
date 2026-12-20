@@ -2,7 +2,7 @@
 
 import uuid
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Set
 
 from sqlalchemy import select
@@ -46,7 +46,7 @@ def _calculate_mastery_status(proficiency: float) -> str:
     return "needs_focus"
 
 
-def _calculate_learning_streak(activity_dates: Set[datetime.date]) -> int:
+def _calculate_learning_streak(activity_dates: Set[date]) -> int:
     """Calculates consecutive active days ending either today or yesterday."""
     if not activity_dates:
         return 0

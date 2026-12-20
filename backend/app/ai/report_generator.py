@@ -16,6 +16,7 @@ import litellm  # noqa: E402
 litellm.telemetry = False
 litellm.drop_params = True
 
+from app.ai.arch_defense_generator import resolve_llm_credentials  # noqa: E402
 from app.ai.llm import clean_json_response  # noqa: E402
 from app.ai.prompts import (  # noqa: E402
     DEFENSE_REPORT_SYSTEM_PROMPT,
@@ -73,7 +74,7 @@ def aggregate_category_scores(session: DefenseSessionState) -> List[CategoryScor
         category_results.append(
             CategoryScore(
                 category=QuestionCategory.ARCHITECTURE,
-                score=session.overall_score or 7.0,
+                score=session.overall_score if session.overall_score is not None else 0.0,
                 questions_count=max(session.total_questions, 1),
                 status="passed",
                 summary="Architectural defense completed across general repository components.",
@@ -178,16 +179,17 @@ async def generate_defense_report(
     category_scores = aggregate_category_scores(session)
 
     effective_model = model if model is not None else settings.LLM_MODEL
-    effective_key = api_key if api_key is not None else settings.FREELLMAPI_API_KEY
-    effective_base_url = base_url if base_url is not None else settings.FREELLMAPI_BASE_URL
-    timeout = timeout_seconds or settings.LLM_TIMEOUT_SECONDS
+    creds = resolve_llm_credentials(api_key, base_url)
+    timeout = timeout_seconds if timeout_seconds is not None else settings.LLM_TIMEOUT_SECONDS
 
-    if not effective_key:
+    if creds is None:
         logger.warning("llm_api_key_not_configured_for_report")
         return build_deterministic_fallback_report(session, category_scores)
+    effective_key, effective_base_url = creds
 
     # Format overview and transcript
-    score_str = f"Overall Score: {session.overall_score or 7.5} / 10.0"
+    overall_score = session.overall_score if session.overall_score is not None else 0.0
+    score_str = f"Overall Score: {overall_score} / 10.0"
     cats_str = ", ".join(f"{c.category.value} ({c.score})" for c in category_scores)
     overview = f"Total Questions: {session.total_questions}\n{score_str}\nCategories: {cats_str}"
 
@@ -226,7 +228,7 @@ async def generate_defense_report(
         data = json.loads(cleaned)
         synthesis = ReportSynthesisOutput(**data)
 
-        score = session.overall_score or 7.5
+        score = session.overall_score if session.overall_score is not None else 0.0
         return DefenseReportResponse(
             session_id=uuid.UUID(session.session_id),
             project_id=uuid.UUID(session.project_id),

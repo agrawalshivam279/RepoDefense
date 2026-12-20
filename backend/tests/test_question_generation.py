@@ -179,7 +179,7 @@ async def test_generate_grounded_questions_mock_llm_success():
         questions = await generate_grounded_questions(
             gen_input,
             api_key="mock-key",
-            base_url="http://127.0.0.1:31415/v1",
+            base_url="https://api.openai.com/v1",
         )
 
         assert mock_acompletion.await_count == 1

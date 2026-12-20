@@ -42,7 +42,13 @@ def parse_github_pr_url(url: str) -> Tuple[str, str, int]:
                 "https://github.com/{owner}/{repo}/pull/{number}"
             ),
         )
-    return match.group(1), match.group(2), int(match.group(3))
+    owner, repo, pr_num = match.group(1), match.group(2), int(match.group(3))
+    if owner in {".", ".."} or repo in {".", ".."}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid GitHub repository owner or name.",
+        )
+    return owner, repo, pr_num
 
 
 async def fetch_github_pr_data(

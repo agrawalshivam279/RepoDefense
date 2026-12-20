@@ -1,5 +1,6 @@
 """Prompt templates and formatters for Mentor Mode Mini Challenges."""
 
+import html
 from typing import List, Optional
 
 MINI_CHALLENGE_SYSTEM_PROMPT = """You are a Principal Software Engineer and Staff System Architect.
@@ -77,13 +78,7 @@ Return pure JSON with no markdown fences, matching this structure:
 
 def _escape_xml_boundaries(text: str) -> str:
     """Neutralize XML boundary escape attempts in untrusted input."""
-    return (
-        text.replace("</candidate_solution>", "&lt;/candidate_solution&gt;")
-        .replace("</code_context>", "&lt;/code_context&gt;")
-        .replace("</requirements>", "&lt;/requirements&gt;")
-        .replace("</weakness_context>", "&lt;/weakness_context&gt;")
-        .replace("</topic_context>", "&lt;/topic_context&gt;")
-    )
+    return html.escape(text, quote=True)
 
 
 def format_challenge_generation_prompt(
@@ -100,7 +95,8 @@ def format_challenge_generation_prompt(
     sections = [
         f"<topic_context>\nCategory: {_escape_xml_boundaries(category)}\n"
         f"Topic: {_escape_xml_boundaries(topic)}\n"
-        f"Difficulty: {difficulty}\nTarget Language: {language}\n</topic_context>"
+        f"Difficulty: {_escape_xml_boundaries(difficulty)}\n"
+        f"Target Language: {_escape_xml_boundaries(language)}\n</topic_context>"
     ]
 
     if question_prompt or candidate_response or feedback:

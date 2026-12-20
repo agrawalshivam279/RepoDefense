@@ -167,7 +167,7 @@ async def start_defense_session(
         )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to generate questions: {str(exc)}",
+            detail="Failed to generate defense questions.",
         ) from exc
 
     return await create_defense_session(project_id=str(project_id), questions=questions)

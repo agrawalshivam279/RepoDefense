@@ -6,6 +6,7 @@ Untrusted diff content is wrapped in strict XML delimiters to prevent prompt inj
 """
 
 import asyncio
+import html
 import json
 import os
 from typing import List, Optional
@@ -18,6 +19,7 @@ import litellm  # noqa: E402
 litellm.telemetry = False
 litellm.drop_params = True
 
+from app.ai.arch_defense_generator import resolve_llm_credentials  # noqa: E402
 from app.ai.llm import clean_json_response  # noqa: E402
 from app.core.config import settings  # noqa: E402
 from app.schemas.pr_analysis import ParsedFileDiff, PRAnalysisResponse  # noqa: E402
@@ -166,16 +168,16 @@ async def generate_pr_defense_questions(
         )
 
     effective_model = model or settings.LLM_MODEL
-    effective_key = api_key or settings.FREELLMAPI_API_KEY
-    effective_base_url = base_url or settings.FREELLMAPI_BASE_URL
-    timeout = timeout_seconds or settings.LLM_TIMEOUT_SECONDS
+    creds = resolve_llm_credentials(api_key, base_url)
+    timeout = timeout_seconds if timeout_seconds is not None else settings.LLM_TIMEOUT_SECONDS
     retries = max_retries if max_retries is not None else settings.LLM_MAX_RETRIES
 
-    if not effective_key:
+    if creds is None:
         logger.warning("pr_question_generator_no_api_key_using_fallback")
         return _build_fallback_questions(pr_analysis, num_questions)
+    effective_key, effective_base_url = creds
 
-    diff_context = _serialize_diff_context(pr_analysis)
+    diff_context = html.escape(_serialize_diff_context(pr_analysis), quote=True)
     user_prompt = (
         f"<diff_context>\n{diff_context}\n</diff_context>\n\n"
         f"<instruction>\nGenerate {num_questions} technical PR defense questions as a JSON array. "
@@ -214,7 +216,13 @@ async def generate_pr_defense_questions(
 
                 parsed: List[DiffGroundedQuestion] = []
                 for item in data:
-                    item.setdefault("diff_file_path", item.get("cited_files", ["(diff)"])[0])
+                    cited = item.get("cited_files")
+                    default_path = (
+                        cited[0]
+                        if isinstance(cited, list) and cited
+                        else "(diff)"
+                    )
+                    item.setdefault("diff_file_path", default_path)
                     item.setdefault("diff_hunk_header", "@@ -0,0 +1 @@")
                     item.setdefault("change_type", "modification")
                     item.setdefault("cited_lines", [])

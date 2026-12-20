@@ -15,7 +15,7 @@ from app.core.config import settings
 
 logger = structlog.get_logger(__name__)
 
-_CREDENTIALS_RE = re.compile(r"https?://([^/@:]+(:[^/@:]+)?@)")
+_CREDENTIALS_RE = re.compile(r"(https?|git|ssh)://[^/@\s]+@")
 
 
 def verify_webhook_signature(
@@ -72,7 +72,7 @@ def generate_app_jwt(
     now = int(time.time())
     payload = {
         "iat": now - 60,
-        "exp": now + min(expiration_seconds, 600),
+        "exp": now + min(expiration_seconds, 540),
         "iss": effective_app_id,
     }
 
@@ -96,7 +96,11 @@ async def get_installation_access_token(
     async def _post(c: httpx.AsyncClient) -> str:
         resp = await c.post(url, headers=headers, timeout=15.0)
         if resp.status_code != 201:
-            logger.error("github_token_exchange_failed", status=resp.status_code, text=resp.text)
+            logger.error(
+                "github_token_exchange_failed",
+                status=resp.status_code,
+                text=resp.text[:200],
+            )
             raise RuntimeError(f"GitHub token exchange failed with status {resp.status_code}")
         data = resp.json()
         return data["token"]
@@ -172,15 +176,21 @@ async def get_installation_account(
 
 def build_authenticated_clone_url(clone_url: str, token: str) -> str:
     """Injects short-lived installation access token into clone URL."""
+    from urllib.parse import quote, urlsplit, urlunsplit
+
     cleaned = clone_url.strip()
-    if cleaned.startswith("https://github.com/"):
-        return f"https://x-access-token:{token}@{cleaned[8:]}"
+    parts = urlsplit(cleaned)
+    if parts.scheme.lower() == "https" and (parts.hostname or "").lower() == "github.com":
+        port = f":{parts.port}" if parts.port else ""
+        safe_tok = quote(token, safe="")
+        netloc = f"x-access-token:{safe_tok}@{parts.hostname}{port}"
+        return urlunsplit(("https", netloc, parts.path, parts.query, ""))
     return cleaned
 
 
 def redact_token_from_url(url: str) -> str:
     """Sanitizes credentials embedded in URLs to prevent secret leakage in logs."""
-    return _CREDENTIALS_RE.sub("https://[REDACTED_TOKEN]@", url)
+    return _CREDENTIALS_RE.sub(r"\1://[REDACTED_TOKEN]@", url)
 
 
 def get_github_app_status() -> Dict[str, Any]:

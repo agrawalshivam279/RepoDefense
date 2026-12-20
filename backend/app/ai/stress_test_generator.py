@@ -1,5 +1,6 @@
 """AI generator and evaluator for stress test scaling scenarios using LiteLLM."""
 
+import html
 import json
 import os
 import uuid
@@ -23,6 +24,7 @@ from app.schemas.stress_test import (  # noqa: E402
     StressTarget,
     StressTestScenario,
 )
+from app.security.secrets import redact_secrets  # noqa: E402
 
 logger = structlog.get_logger(__name__)
 
@@ -195,9 +197,10 @@ def _resolve_llm_credentials(
 ) -> Optional[Tuple[str, str]]:
     """Validate overrides and return (key, base_url), or None for offline fallback."""
     validated_base = validate_llm_base_url(base_url)
-    if validated_base is not None and api_key is None:
+    cleaned_key = api_key.strip() if api_key is not None else None
+    if validated_base is not None and not cleaned_key:
         return None
-    effective_key = api_key if api_key is not None else settings.FREELLMAPI_API_KEY
+    effective_key = cleaned_key if api_key is not None else settings.FREELLMAPI_API_KEY
     if not effective_key:
         return None
     return effective_key, validated_base or settings.FREELLMAPI_BASE_URL
@@ -221,9 +224,10 @@ async def generate_stress_scenarios(
 
     effective_key, effective_base = creds
     effective_model = model or settings.LLM_MODEL
-    ev_text = json.dumps(evidence_items or [], indent=2)
+    safe_project = html.escape(redact_secrets(project_name), quote=True)
+    ev_text = html.escape(redact_secrets(json.dumps(evidence_items or [], indent=2)), quote=True)
     user_prompt = (
-        f"Project: {project_name}\nConstraint Filter: {constraint_type}\n"
+        f"Project: {safe_project}\nConstraint Filter: {constraint_type}\n"
         f"<evidence_context>\n{ev_text}\n</evidence_context>"
     )
 
@@ -235,7 +239,7 @@ async def generate_stress_scenarios(
                 {"role": "user", "content": user_prompt},
             ],
             api_key=effective_key,
-            base_url=effective_base,
+            api_base=effective_base,
             temperature=0.3,
             timeout=10.0,
         )
@@ -266,10 +270,13 @@ async def evaluate_stress_defense(
 
     effective_key, effective_base = creds
     effective_model = model or settings.LLM_MODEL
+    safe_title = html.escape(redact_secrets(scenario.title), quote=True)
+    safe_prompt = html.escape(redact_secrets(scenario.hypothetical_prompt), quote=True)
+    safe_answer = html.escape(redact_secrets(candidate_answer), quote=True)
     user_prompt = (
-        f"Scenario: {scenario.title}\nConstraint: {scenario.constraint_type.value}\n"
-        f"Prompt: {scenario.hypothetical_prompt}\nStage: {stage.value}\n"
-        f"<candidate_defense>\n{candidate_answer}\n</candidate_defense>"
+        f"Scenario: {safe_title}\nConstraint: {scenario.constraint_type.value}\n"
+        f"Prompt: {safe_prompt}\nStage: {stage.value}\n"
+        f"<candidate_defense>\n{safe_answer}\n</candidate_defense>"
     )
 
     try:
@@ -280,13 +287,16 @@ async def evaluate_stress_defense(
                 {"role": "user", "content": user_prompt},
             ],
             api_key=effective_key,
-            base_url=effective_base,
+            api_base=effective_base,
             temperature=0.2,
             timeout=10.0,
         )
         raw = resp.choices[0].message.content or "{}"
         parsed = json.loads(clean_json_response(raw))
-        return StressEvaluationOutput.model_validate(parsed)
+        result = StressEvaluationOutput.model_validate(parsed)
+        if stage != StressSessionStage.SCENARIO_ACTIVE:
+            result.is_terminal = True
+        return result
     except Exception as exc:
         logger.warning("stress_eval_fallback", error=str(exc))
 

@@ -41,8 +41,14 @@ def classify_tier(item_name: str) -> tuple[str, str]:
 
 
 def validate_mermaid_syntax(code: str) -> bool:
-    """Validates basic syntax invariants for Mermaid flowchart definitions."""
+    """Validates basic syntax invariants and safety guards for Mermaid flowchart definitions."""
     if not code or not isinstance(code, str):
+        return False
+    lower_code = code.lower()
+    if any(
+        blocked in lower_code
+        for blocked in ("%%{", "javascript:", "<script", "<iframe", "onerror=", "onload=")
+    ):
         return False
     lines = [
         line.strip()
@@ -50,6 +56,8 @@ def validate_mermaid_syntax(code: str) -> bool:
         if line.strip() and not line.strip().startswith("%%")
     ]
     if not lines:
+        return False
+    if any(line.lower().startswith("click ") for line in lines):
         return False
 
     first_line = lines[0]
