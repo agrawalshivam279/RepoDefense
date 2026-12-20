@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from typing import Any, List, Sequence
 
@@ -10,6 +11,9 @@ from app.models.analysis import AnalyzedFile, CodeEmbedding, CodeSymbol
 from app.models.project import RepositorySnapshot
 from app.schemas.chunk import CodeChunk
 from app.schemas.embedding import RetrievalQuery, RetrievedChunk
+from app.security.sanitizer import MAX_FILE_SIZE_BYTES
+from app.security.secrets import redact_secrets
+from app.security.traversal import validate_safe_path
 
 logger = structlog.get_logger(__name__)
 
@@ -44,14 +48,18 @@ def get_embedding_model(model_name: str = DEFAULT_MODEL_NAME) -> Any:
                     convert_to_numpy: bool = True,
                     normalize_embeddings: bool = True,
                 ) -> List[List[float]]:
+                    import hashlib
                     import math
 
                     vectors = []
                     for t in texts:
-                        val = float((abs(hash(t)) % 1000) + 1) / 1000.0
-                        norm = math.sqrt(EMBEDDING_DIM * (val**2))
-                        norm_val = val / norm if norm > 0 else 0.0
-                        vectors.append([norm_val] * EMBEDDING_DIM)
+                        digest = hashlib.sha256(t.encode("utf-8", errors="replace")).digest()
+                        raw = [
+                            ((digest[i % len(digest)] ^ ((i * 31) & 0xFF)) / 255.0) - 0.5
+                            for i in range(EMBEDDING_DIM)
+                        ]
+                        norm = math.sqrt(sum(v * v for v in raw)) or 1.0
+                        vectors.append([v / norm for v in raw])
                     return vectors
 
             _EMBEDDING_MODEL = _DeterministicFallbackModel()
@@ -93,12 +101,18 @@ async def embed_and_persist_workspace_chunks(
     all_chunks: List[CodeChunk] = []
 
     for af in files:
-        full_path = temp_dir / af.path
+        try:
+            full_path = validate_safe_path(temp_dir, temp_dir / af.path)
+        except ValueError:
+            continue
         if not full_path.is_file():
             continue
 
         try:
-            content = full_path.read_text(encoding="utf-8", errors="replace")
+            if full_path.stat().st_size > MAX_FILE_SIZE_BYTES:
+                continue
+            raw_content = full_path.read_text(encoding="utf-8", errors="replace")
+            content = redact_secrets(raw_content)
         except Exception as exc:
             logger.warning("read_file_for_chunking_failed", path=af.path, error=str(exc))
             continue
@@ -129,7 +143,7 @@ async def embed_and_persist_workspace_chunks(
     for i in range(0, len(all_chunks), batch_size):
         batch = all_chunks[i : i + batch_size]
         texts = [c.content for c in batch]
-        embeddings = generate_embeddings(texts)
+        embeddings = await asyncio.to_thread(generate_embeddings, texts)
 
         embedding_records: List[CodeEmbedding] = []
         for chunk, emb_vec in zip(batch, embeddings):
@@ -160,7 +174,7 @@ async def retrieve_relevant_chunks(
 ) -> List[RetrievedChunk]:
     """Retrieve top-k relevant code chunks using pgvector cosine distance search."""
     # 1. Generate query vector (1 x 384)
-    query_embeddings = generate_embeddings([query_params.query])
+    query_embeddings = await asyncio.to_thread(generate_embeddings, [query_params.query])
     if not query_embeddings:
         return []
     query_vec = query_embeddings[0]

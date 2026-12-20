@@ -116,7 +116,9 @@ def ensure_session_capacity(
     ]
     for sid in completed_ids:
         arch_session_store.pop(sid, None)
-        session_locks.pop(sid, None)
+        lock = session_locks.get(sid)
+        if lock is None or not lock.locked():
+            session_locks.pop(sid, None)
         if len(arch_session_store) < max_sessions:
             return
     raise HTTPException(

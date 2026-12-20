@@ -39,7 +39,7 @@ _ACTIVE_RETEST_QUESTIONS: Dict[str, Dict[str, Any]] = {}
 
 def _store_active_question(question_id: str, data: Dict[str, Any]) -> None:
     """Store question metadata in bounded cache with FIFO eviction when full."""
-    if len(_ACTIVE_RETEST_QUESTIONS) >= _MAX_CACHED_QUESTIONS:
+    while len(_ACTIVE_RETEST_QUESTIONS) >= _MAX_CACHED_QUESTIONS:
         oldest_key = next(iter(_ACTIVE_RETEST_QUESTIONS))
         _ACTIVE_RETEST_QUESTIONS.pop(oldest_key, None)
     _ACTIVE_RETEST_QUESTIONS[question_id] = data
@@ -227,8 +227,9 @@ async def evaluate_retest_answer(
     weakness_resolved = False
     updated_proficiency: Optional[float] = None
 
-    # 4. If passed, mark weakness resolved and boost skill proficiency
+    # 4. If passed, mark weakness resolved, prevent question replay, and boost skill proficiency
     if passed:
+        _ACTIVE_RETEST_QUESTIONS.pop(question_id, None)
         resolved_w = await resolve_weakness(
             session=session,
             weakness_id=weakness_id,

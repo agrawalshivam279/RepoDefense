@@ -11,6 +11,7 @@ project_stress_cache: Dict[uuid.UUID, List[StressTestScenario]] = {}
 _unfiltered_catalog_meta: Dict[uuid.UUID, Tuple[int, Set[str], str]] = {}
 _active_view_state: Dict[Tuple[uuid.UUID, str], Tuple[int, Set[str]]] = {}
 
+MAX_CACHED_PROJECTS = 100
 MAX_CACHED_SCENARIOS_PER_PROJECT = 25
 MAX_ACTIVE_VIEWS_PER_PROJECT = 10
 
@@ -156,6 +157,14 @@ def cache_project_scenarios(
     meta = _unfiltered_catalog_meta.get(project_id)
     if meta is not None and not meta[1].issubset(existing.keys()):
         _unfiltered_catalog_meta.pop(project_id, None)
+
+    if project_id in project_stress_cache:
+        project_stress_cache.pop(project_id, None)
+    else:
+        while len(project_stress_cache) >= MAX_CACHED_PROJECTS:
+            evicted_pid = next(iter(project_stress_cache))
+            project_stress_cache.pop(evicted_pid, None)
+            clear_project_meta(evicted_pid)
 
     project_stress_cache[project_id] = list(existing.values())
     return all(s.id in existing for s in scenarios)

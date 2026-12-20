@@ -31,22 +31,26 @@ logger = structlog.get_logger(__name__)
 router = APIRouter(tags=["Public Defense Reports"])
 
 
+def _sanitize_origin(raw: Optional[str]) -> Optional[str]:
+    """Accepts only clean http/https origins without quotes, angle brackets, or whitespace."""
+    if not raw:
+        return None
+    parts = urlsplit(raw.strip())
+    if parts.scheme.lower() not in {"http", "https"} or not parts.netloc:
+        return None
+    candidate = f"{parts.scheme.lower()}://{parts.netloc}"
+    if any(ch in candidate for ch in ('"', "'", "<", ">", " ", "\t", "\r", "\n")):
+        return None
+    return candidate
+
+
 def _get_public_origins(request: Request) -> tuple[str, str]:
-    """Resolves deployed web and API base URLs from request headers or defaults."""
-    raw_origin = request.headers.get("origin")
-    if raw_origin:
-        web_origin = raw_origin.rstrip("/")
-    else:
-        referer = request.headers.get("referer")
-        if referer:
-            parts = urlsplit(referer)
-            web_origin = (
-                f"{parts.scheme}://{parts.netloc}"
-                if parts.scheme and parts.netloc
-                else "http://localhost:3000"
-            )
-        else:
-            web_origin = "http://localhost:3000"
+    """Resolves deployed web and API base URLs from validated request headers or defaults."""
+    web_origin = (
+        _sanitize_origin(request.headers.get("origin"))
+        or _sanitize_origin(request.headers.get("referer"))
+        or "http://localhost:3000"
+    )
     api_origin = str(request.base_url).rstrip("/")
     return web_origin, api_origin
 

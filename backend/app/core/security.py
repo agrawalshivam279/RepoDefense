@@ -1,5 +1,6 @@
 import uuid
 from typing import Any
+from urllib.parse import urlparse
 
 import anyio
 import jwt
@@ -29,7 +30,7 @@ def _get_jwk_client(jwks_url: str) -> jwt.PyJWKClient:
     """Returns a cached PyJWKClient instance for the configured Supabase JWKS URL."""
     client = _jwk_clients.get(jwks_url)
     if client is None:
-        client = jwt.PyJWKClient(jwks_url, cache_jwk_set=True, lifespan=300)
+        client = jwt.PyJWKClient(jwks_url, cache_jwk_set=True, lifespan=300, timeout=10)
         _jwk_clients[jwks_url] = client
     return client
 
@@ -37,7 +38,8 @@ def _get_jwk_client(jwks_url: str) -> jwt.PyJWKClient:
 def _get_supabase_jwks_url() -> str:
     """Builds the Supabase Auth JWKS discovery endpoint URL."""
     base = settings.SUPABASE_URL.strip().rstrip("/")
-    if not base or "localhost.supabase.co" in base:
+    parsed_host = (urlparse(base).hostname or "").lower()
+    if not base or not parsed_host or parsed_host == "localhost.supabase.co":
         raise jwt.InvalidTokenError("Supabase URL not configured for asymmetric JWT verification")
     return f"{base}/auth/v1/.well-known/jwks.json"
 

@@ -11,7 +11,6 @@ import {
   Workflow,
   ZoomIn,
   ZoomOut,
-  RotateCcw,
 } from "lucide-react";
 import mermaid from "mermaid";
 import type { DiagramResponse } from "@/types/diagram";
@@ -23,6 +22,7 @@ interface MermaidViewerProps {
 export function MermaidViewer({ diagram }: MermaidViewerProps) {
   const uniqueId = useId().replace(/:/g, "_");
   const containerRef = useRef<HTMLDivElement>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [svgHtml, setSvgHtml] = useState<string>("");
   const [renderError, setRenderError] = useState<string | null>(null);
   const [zoomScale, setZoomScale] = useState<number>(1);
@@ -49,7 +49,7 @@ export function MermaidViewer({ diagram }: MermaidViewerProps) {
         tertiaryColor: "#1e1b4b",
       },
       flowchart: {
-        htmlLabels: true,
+        htmlLabels: false,
         curve: "basis",
         padding: 16,
       },
@@ -77,11 +77,18 @@ export function MermaidViewer({ diagram }: MermaidViewerProps) {
     };
   }, [diagram.mermaid_code, uniqueId]);
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(diagram.mermaid_code);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
     } catch {
       // Ignore clipboard write failures
     }
@@ -131,6 +138,7 @@ export function MermaidViewer({ diagram }: MermaidViewerProps) {
             onClick={() => handleZoom(-0.15)}
             className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 border border-slate-700 transition-colors"
             title="Zoom Out"
+            aria-label="Zoom Out"
           >
             <ZoomOut className="w-4 h-4" />
           </button>
@@ -139,6 +147,7 @@ export function MermaidViewer({ diagram }: MermaidViewerProps) {
             onClick={resetZoom}
             className="px-2 py-1 rounded-lg bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 border border-slate-700 text-[11px] transition-colors"
             title="Reset Zoom"
+            aria-label="Reset Zoom"
           >
             {Math.round(zoomScale * 100)}%
           </button>
@@ -147,6 +156,7 @@ export function MermaidViewer({ diagram }: MermaidViewerProps) {
             onClick={() => handleZoom(0.15)}
             className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 border border-slate-700 transition-colors"
             title="Zoom In"
+            aria-label="Zoom In"
           >
             <ZoomIn className="w-4 h-4" />
           </button>
@@ -159,6 +169,7 @@ export function MermaidViewer({ diagram }: MermaidViewerProps) {
                 : "bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 border-slate-700"
             }`}
             title="Toggle Raw Mermaid Code"
+            aria-label="Toggle Raw Mermaid Code"
           >
             <Code2 className="w-4 h-4" />
           </button>
@@ -167,6 +178,7 @@ export function MermaidViewer({ diagram }: MermaidViewerProps) {
             onClick={handleCopy}
             className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 border border-slate-700 transition-colors"
             title="Copy Mermaid Code"
+            aria-label="Copy Mermaid Code"
           >
             {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
           </button>
@@ -175,6 +187,7 @@ export function MermaidViewer({ diagram }: MermaidViewerProps) {
             onClick={() => setIsFullscreen((prev) => !prev)}
             className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 border border-slate-700 transition-colors"
             title={isFullscreen ? "Exit Fullscreen" : "Fullscreen View"}
+            aria-label={isFullscreen ? "Exit Fullscreen" : "Fullscreen View"}
           >
             {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>

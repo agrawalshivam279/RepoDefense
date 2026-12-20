@@ -1,5 +1,6 @@
 import asyncio
-from datetime import datetime
+import os
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -88,26 +89,43 @@ async def extract_git_history(
         logger.warning("git_history_skipped_not_a_repo", path=str(repo_dir))
         return GitHistorySummary()
 
+    safe_max_commits = max(1, min(max_commits, 1000))
     # --pretty format uses %x1f (Unit Separator): hash, name, email, ISO date, subject
     cmd = [
         "git",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.pager=cat",
+        "-c",
+        "diff.external=",
         "-C",
         str(repo_dir),
         "log",
-        f"-n{max_commits}",
+        f"-n{safe_max_commits}",
         "--no-color",
         f"--pretty=format:%H{DELIMITER}%an{DELIMITER}%ae{DELIMITER}%aI{DELIMITER}%s",
         "--name-only",
     ]
 
+    proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1"},
         )
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
+        if proc is not None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except ProcessLookupError:
+                pass
         logger.error("git_log_timed_out", path=str(repo_dir), timeout=timeout)
         return GitHistorySummary()
     except Exception as exc:
@@ -154,7 +172,7 @@ def _parse_git_log_output(output: str) -> GitHistorySummary:
                     committed_at = datetime.fromisoformat(date_str)
                 except ValueError:
                     # Fallback in case of non-standard ISO date format
-                    committed_at = datetime.now()
+                    committed_at = datetime.now(timezone.utc)
 
                 current_commit = {
                     "commit_hash": commit_hash,
@@ -212,13 +230,11 @@ def _calculate_contributor_stats(commits: list[GitCommitMetadata]) -> list[Contr
         data = author_map[email_key]
         data["count"] += 1
         data["files"].update(c.files_changed)
-        # Always keep most recent author display name
-        data["name"] = c.author_name
-
         if c.committed_at < data["first_date"]:
             data["first_date"] = c.committed_at
         if c.committed_at > data["last_date"]:
             data["last_date"] = c.committed_at
+            data["name"] = c.author_name
 
     contributors: list[ContributorStats] = []
     for data in author_map.values():

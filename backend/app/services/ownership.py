@@ -125,7 +125,7 @@ async def calculate_project_ownership(
             cand_lines = sum(
                 a.lines_authored
                 for a in authors
-                if effective_email and (effective_email in a.email or a.email in effective_email)
+                if effective_email and a.email and a.email.strip().lower() == effective_email
             )
             for a in authors:
                 if a.email not in global_author_counts:

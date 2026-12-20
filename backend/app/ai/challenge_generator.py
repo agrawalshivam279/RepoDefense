@@ -19,6 +19,7 @@ from app.ai.challenge_prompts import (
     format_challenge_evaluation_prompt,
     format_challenge_generation_prompt,
 )
+from app.ai.mentor_generator import resolve_llm_credentials
 from app.core.config import settings
 from app.schemas.challenge import (
     ChallengeEvaluationResponse,
@@ -69,12 +70,12 @@ async def generate_mini_challenge(
     )
 
     selected_model = model or settings.LLM_MODEL
-    api_key = llm_api_key if llm_api_key is not None else settings.FREELLMAPI_API_KEY
-    base_url = llm_base_url or settings.FREELLMAPI_BASE_URL
+    creds = resolve_llm_credentials(llm_api_key, llm_base_url)
 
-    if not api_key:
+    if creds is None:
         logger.info("mini_challenge_using_deterministic_fallback", topic=topic)
         return build_fallback_challenge(category, topic, difficulty, language)
+    api_key, base_url = creds
 
     try:
         kwargs: Dict[str, Any] = {
@@ -89,7 +90,7 @@ async def generate_mini_challenge(
         if api_key:
             kwargs["api_key"] = api_key
         if base_url:
-            kwargs["base_url"] = base_url
+            kwargs["api_base"] = base_url
 
         resp = await acompletion(**kwargs)
         raw_text = resp.choices[0].message.content or ""
@@ -135,11 +136,11 @@ async def evaluate_mini_challenge(
     )
 
     selected_model = model or settings.LLM_MODEL
-    api_key = llm_api_key if llm_api_key is not None else settings.FREELLMAPI_API_KEY
-    base_url = llm_base_url or settings.FREELLMAPI_BASE_URL
+    creds = resolve_llm_credentials(llm_api_key, llm_base_url)
 
-    if not api_key:
+    if creds is None:
         return build_fallback_evaluation(challenge_id, candidate_solution, requirements)
+    api_key, base_url = creds
 
     try:
         kwargs: Dict[str, Any] = {
@@ -154,7 +155,7 @@ async def evaluate_mini_challenge(
         if api_key:
             kwargs["api_key"] = api_key
         if base_url:
-            kwargs["base_url"] = base_url
+            kwargs["api_base"] = base_url
 
         resp = await acompletion(**kwargs)
         raw_text = resp.choices[0].message.content or ""

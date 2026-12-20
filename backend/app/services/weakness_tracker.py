@@ -1,6 +1,7 @@
 """Domain service for candidate weakness extraction and skill tracking."""
 
 import asyncio
+import math
 import uuid
 from datetime import datetime, timezone
 from typing import List, Optional, Tuple
@@ -56,7 +57,10 @@ async def record_evaluation_turn(
     clean_topic = topic.strip().lower()[:128]
     clean_mode = simulation_mode.strip()[:32]
     clean_sid = session_id[:64] if session_id else None
-    clamped_score = max(0.0, min(100.0, float(score)))
+    raw_score = float(score)
+    if not math.isfinite(raw_score):
+        raise ValueError("Score must be a finite number")
+    clamped_score = max(0.0, min(100.0, raw_score))
 
     # 1. Update or create UserSkill with pessimistic lock for atomic counter/score updates
     skill_stmt = (
@@ -181,9 +185,8 @@ async def resolve_weakness(
             skill.total_evaluations += 1
             skill.passed_evaluations += 1
             skill.last_evaluated_at = now
-
-    if feedback:
-        weakness.feedback = f"{weakness.feedback}\n\n[Resolution Note]: {feedback}".strip()
+        if feedback:
+            weakness.feedback = f"{weakness.feedback}\n\n[Resolution Note]: {feedback}".strip()
 
     await session.flush()
     return weakness
@@ -254,7 +257,7 @@ async def get_user_skills_overview(
     sorted_unresolved = sorted(
         unresolved,
         key=lambda w: (
-            _SEVERITY_ORDER.get(w.severity, 3),
+            _SEVERITY_ORDER.get((w.severity or "").lower(), 3),
             -(w.created_at.timestamp() if w.created_at else 0.0),
         ),
     )

@@ -1,6 +1,7 @@
 """Service for cryptographic share tokens, public report sanitization, and SVG badges."""
 
 import asyncio
+import html
 import secrets
 import uuid
 from dataclasses import dataclass
@@ -58,8 +59,15 @@ class PublicReportStore:
                 if r:
                     self._session_tokens.pop(r.session_id, None)
 
+            # Remove any stale token previously bound to this session
+            prev_token = self._session_tokens.get(record.session_id)
+            if prev_token and prev_token != record.share_token:
+                self._tokens.pop(prev_token, None)
+
             # Evict oldest if capacity reached when inserting a new token
-            if record.share_token not in self._tokens:
+            if record.share_token in self._tokens:
+                self._tokens.pop(record.share_token, None)
+            else:
                 while len(self._tokens) >= self.max_capacity:
                     oldest_token = next(iter(self._tokens))
                     oldest_rec = self._tokens.pop(oldest_token, None)
@@ -113,9 +121,13 @@ public_share_store = PublicReportStore()
 def determine_certification_tier(score: float, verdict: str) -> str:
     """Classifies candidate defense into standard certification tiers."""
     v_lower = verdict.lower()
-    if score >= 7.5 or "certified" in v_lower or "principal" in v_lower:
+    negated = any(
+        phrase in v_lower
+        for phrase in ("not certified", "not principal", "not a principal", "not solid", "failed")
+    )
+    if score >= 7.5 or (not negated and ("certified" in v_lower or "principal" in v_lower)):
         return "Certified Principal"
-    is_solid = score >= 5.0 or "solid" in v_lower or "passed" in v_lower
+    is_solid = score >= 5.0 or (not negated and ("solid" in v_lower or "passed" in v_lower))
     return "Solid Architect" if is_solid else "Remediation Required"
 
 
@@ -136,7 +148,8 @@ def build_share_response(
         badge_url=badge_url,
         markdown_badge=f"[![RepoDefense Certified]({badge_url})]({share_url})",
         html_badge=(
-            f'<a href="{share_url}"><img src="{badge_url}" '
+            f'<a href="{html.escape(share_url, quote=True)}">'
+            f'<img src="{html.escape(badge_url, quote=True)}" '
             'alt="RepoDefense Certified" /></a>'
         ),
         is_active=record.is_active,
@@ -160,21 +173,41 @@ async def create_or_update_share_token(
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(days=payload.expires_in_days) if payload.expires_in_days else None
 
-    existing = await public_share_store.get_by_session(session.session_id)
-    token = existing.share_token if existing else f"rd_{secrets.token_urlsafe(24)}"
-    bound_snapshot_id = snapshot_id or (existing.snapshot_id if existing else None)
+    async with public_share_store._lock:
+        existing_token = public_share_store._session_tokens.get(session.session_id)
+        existing = public_share_store._tokens.get(existing_token) if existing_token else None
+        token = existing.share_token if existing else f"rd_{secrets.token_urlsafe(24)}"
+        bound_snapshot_id = snapshot_id or (existing.snapshot_id if existing else None)
 
-    record = PublicShareRecord(
-        share_token=token,
-        session_id=session.session_id,
-        project_id=str(project.id),
-        user_id=str(project.user_id),
-        is_active=payload.is_active,
-        created_at=existing.created_at if existing else now,
-        expires_at=expires_at,
-        snapshot_id=bound_snapshot_id,
-    )
-    await public_share_store.save(record)
+        record = PublicShareRecord(
+            share_token=token,
+            session_id=session.session_id,
+            project_id=str(project.id),
+            user_id=str(project.user_id),
+            is_active=payload.is_active,
+            created_at=existing.created_at if existing else now,
+            expires_at=expires_at,
+            snapshot_id=bound_snapshot_id,
+        )
+        expired = [
+            t
+            for t, r in public_share_store._tokens.items()
+            if r.expires_at and now > r.expires_at
+        ]
+        for t in expired:
+            r = public_share_store._tokens.pop(t, None)
+            if r:
+                public_share_store._session_tokens.pop(r.session_id, None)
+        if record.share_token in public_share_store._tokens:
+            public_share_store._tokens.pop(record.share_token, None)
+        else:
+            while len(public_share_store._tokens) >= public_share_store.max_capacity:
+                oldest_token = next(iter(public_share_store._tokens))
+                oldest_rec = public_share_store._tokens.pop(oldest_token, None)
+                if oldest_rec:
+                    public_share_store._session_tokens.pop(oldest_rec.session_id, None)
+        public_share_store._tokens[record.share_token] = record
+        public_share_store._session_tokens[record.session_id] = record.share_token
     return build_share_response(record, base_web_url, base_api_url)
 
 
@@ -248,6 +281,8 @@ def generate_defense_svg_badge(tier: str, score: float) -> str:
     """Renders a pixel-crisp, Shields.io-compliant dynamic SVG verification badge."""
     label = "RepoDefense"
     right_text = f"{tier} • {score:.1f}/10"
+    safe_label = html.escape(label, quote=True)
+    safe_right_text = html.escape(right_text, quote=True)
 
     bg_right = (
         "#059669" if tier == "Certified Principal"
@@ -266,8 +301,8 @@ def generate_defense_svg_badge(tier: str, score: float) -> str:
 
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{total_width}" height="20" '
-        f'role="img" aria-label="{label}: {right_text}">\n'
-        f"  <title>{label}: {right_text}</title>\n"
+        f'role="img" aria-label="{safe_label}: {safe_right_text}">\n'
+        f"  <title>{safe_label}: {safe_right_text}</title>\n"
         '  <linearGradient id="s" x2="0" y2="100%">\n'
         '    <stop offset="0" stop-color="#bbb" stop-opacity=".1"/>\n'
         '    <stop offset="1" stop-opacity=".1"/>\n'
@@ -283,13 +318,13 @@ def generate_defense_svg_badge(tier: str, score: float) -> str:
         f'  <g fill="#fff" text-anchor="middle" font-family="{font_family}" '
         'text-rendering="geometricPrecision" font-size="110">\n'
         f'    <text aria-hidden="true" x="{lx10}" y="150" fill="#010101" fill-opacity=".3" '
-        f'transform="scale(.1)" textLength="{lw7}">{label}</text>\n'
+        f'transform="scale(.1)" textLength="{lw7}">{safe_label}</text>\n'
         f'    <text x="{lx10}" y="140" transform="scale(.1)" fill="#fff" '
-        f'textLength="{lw7}">{label}</text>\n'
+        f'textLength="{lw7}">{safe_label}</text>\n'
         f'    <text aria-hidden="true" x="{rx10}" y="150" fill="#010101" fill-opacity=".3" '
-        f'transform="scale(.1)" textLength="{rw7}">{right_text}</text>\n'
+        f'transform="scale(.1)" textLength="{rw7}">{safe_right_text}</text>\n'
         f'    <text x="{rx10}" y="140" transform="scale(.1)" fill="#fff" '
-        f'textLength="{rw7}">{right_text}</text>\n'
+        f'textLength="{rw7}">{safe_right_text}</text>\n'
         "  </g>\n"
         "</svg>"
     )

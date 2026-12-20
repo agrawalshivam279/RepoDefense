@@ -91,6 +91,8 @@ def _build_trend(samples: List[SessionSample], limit: int = 25) -> List[ScoreTre
         for s in samples
         if s.completed and s.score_pct is not None
     ]
+    if limit <= 0:
+        return []
     scored.sort(key=lambda pt: pt.timestamp)
     return scored[-limit:]
 
