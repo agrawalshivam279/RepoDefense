@@ -1,5 +1,6 @@
 """FastAPI router for technical claim extraction from resumes and verification against code."""
 
+import asyncio
 import uuid
 from typing import Annotated, Optional
 
@@ -41,6 +42,7 @@ MAX_PDF_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB limit
 )
 async def extract_claims_from_input(
     request: Optional[ClaimExtractionRequest] = None,
+    current_user: User = Depends(get_current_user),
 ) -> ClaimExtractionResponse:
     """Extracts structured, verifiable technical claims from raw resume text JSON."""
     if not request or not request.text.strip():
@@ -73,6 +75,7 @@ async def extract_claims_from_input(
 async def upload_and_extract_claims(
     file: Annotated[Optional[UploadFile], File()] = None,
     text: Annotated[Optional[str], Form()] = None,
+    current_user: User = Depends(get_current_user),
 ) -> ClaimExtractionResponse:
     """Extracts technical claims from an uploaded PDF file or multipart text form."""
     extracted_text = ""
@@ -87,7 +90,7 @@ async def upload_and_extract_claims(
                 detail="Uploaded file must be a PDF document (.pdf).",
             )
 
-        content = await file.read()
+        content = await file.read(MAX_PDF_SIZE_BYTES + 1)
         max_mb = MAX_PDF_SIZE_BYTES // (1024 * 1024)
         if len(content) > MAX_PDF_SIZE_BYTES:
             raise HTTPException(
@@ -96,7 +99,7 @@ async def upload_and_extract_claims(
             )
 
         try:
-            extracted_text = extract_text_from_pdf(content)
+            extracted_text = await asyncio.to_thread(extract_text_from_pdf, content)
         except ValueError as pdf_err:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

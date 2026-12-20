@@ -28,6 +28,14 @@ class DefenseSessionStore:
     def __init__(self) -> None:
         self._sessions: Dict[str, DefenseSessionState] = {}
         self._lock = asyncio.Lock()
+        self._session_locks: Dict[str, asyncio.Lock] = {}
+
+    def get_session_lock(self, session_id: str) -> asyncio.Lock:
+        lock = self._session_locks.get(session_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._session_locks[session_id] = lock
+        return lock
 
     async def get(self, session_id: str) -> Optional[DefenseSessionState]:
         async with self._lock:
@@ -48,11 +56,17 @@ class DefenseSessionStore:
 
     async def delete(self, session_id: str) -> bool:
         async with self._lock:
+            lock = self._session_locks.get(session_id)
+            if lock is not None and not lock.locked():
+                self._session_locks.pop(session_id, None)
             return self._sessions.pop(session_id, None) is not None
 
     async def clear(self) -> None:
         async with self._lock:
             self._sessions.clear()
+            for sid, lock in list(self._session_locks.items()):
+                if not lock.locked():
+                    self._session_locks.pop(sid, None)
 
 
 defense_store = DefenseSessionStore()
@@ -241,6 +255,26 @@ async def submit_defense_turn(
     """Executes a single turn of the defense state machine for a candidate's answer."""
     candidate_answer = candidate_answer or user_response or ""
     target_store = store or defense_store
+    session_lock = target_store.get_session_lock(session_id)
+    async with session_lock:
+        return await _submit_defense_turn_locked(
+            session_id=session_id,
+            candidate_answer=candidate_answer,
+            target_store=target_store,
+            model=model,
+            api_key=api_key,
+            base_url=base_url,
+        )
+
+
+async def _submit_defense_turn_locked(
+    session_id: str,
+    candidate_answer: str,
+    target_store: DefenseSessionStore,
+    model: Optional[str] = None,
+    api_key: Optional[str] = None,
+    base_url: Optional[str] = None,
+) -> DefenseSessionState:
     session = await target_store.get(session_id)
     if not session:
         raise KeyError(f"Defense session '{session_id}' not found.")

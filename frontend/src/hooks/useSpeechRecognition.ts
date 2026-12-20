@@ -138,8 +138,8 @@ export function useSpeechRecognition({
 
       recognition.onend = () => {
         setInterimTranscript("");
-        if (!isManuallyStoppedRef.current && status === "listening") {
-          setStatus("idle");
+        if (!isManuallyStoppedRef.current) {
+          setStatus((prev) => (prev === "listening" ? "idle" : prev));
         }
       };
 
@@ -149,7 +149,7 @@ export function useSpeechRecognition({
       setStatus("error");
       setErrorMessage("Could not start microphone. Please check permissions.");
     }
-  }, [disabled, isSupported, lang, status]);
+  }, [disabled, isSupported, lang]);
 
   useEffect(() => {
     return () => {

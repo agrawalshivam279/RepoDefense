@@ -128,7 +128,9 @@ async def get_or_generate_arch_topics(
             while len(_arch_topic_catalog) >= MAX_CACHED_PROJECTS:
                 evicted_pid = next(iter(_arch_topic_catalog))
                 _arch_topic_catalog.pop(evicted_pid, None)
-                _project_locks.pop(evicted_pid, None)
+                evicted_lock = _project_locks.get(evicted_pid)
+                if evicted_lock is not None and not evicted_lock.locked():
+                    _project_locks.pop(evicted_pid, None)
             entry = ProjectCatalogEntry(fingerprint=fingerprint, report=report, diagram=diagram)
             _arch_topic_catalog[project_id] = entry
 

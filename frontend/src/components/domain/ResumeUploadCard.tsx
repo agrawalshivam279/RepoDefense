@@ -69,6 +69,11 @@ export function ResumeUploadCard({
         data: { session },
       } = await supabase.auth.getSession();
       const token = session?.access_token;
+      if (!token) {
+        setError("Please sign in to extract technical claims.");
+        setIsLoading(false);
+        return;
+      }
 
       let result: ClaimExtractionResponse;
       if (mode === "pdf") {

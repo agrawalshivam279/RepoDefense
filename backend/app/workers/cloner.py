@@ -27,7 +27,8 @@ from app.analyzers.dependencies import (
 from app.core.database import AsyncSessionLocal
 from app.models.project import Project, RepositorySnapshot
 from app.schemas.summary import ProjectSummaryInput
-from app.security.sanitizer import sanitize_workspace
+from app.security.sanitizer import MAX_FILE_SIZE_BYTES, sanitize_workspace
+from app.security.traversal import validate_safe_path
 from app.services.github_app import redact_token_from_url, resolve_project_clone_url
 
 logger = structlog.get_logger(__name__)
@@ -79,11 +80,20 @@ async def run_git_shallow_clone(
     safe_branch = sanitize_git_branch(branch)
     clone_cmd = [
         "git",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.pager=cat",
+        "-c",
+        "diff.external=",
         "clone",
         f"--depth={depth}",
         "--single-branch",
         "--branch",
         safe_branch,
+        "--",
         github_url,
         str(target_dir),
     ]
@@ -186,8 +196,13 @@ async def clone_and_sanitize_repository(ctx: dict[str, Any], project_id: str) ->
                 total_deps = 0
                 all_dep_names: list[str] = []
                 for af in created_files:
-                    full_path = temp_dir / af.path
+                    try:
+                        full_path = validate_safe_path(temp_dir, temp_dir / af.path)
+                    except ValueError:
+                        continue
                     if full_path.is_file() and get_dependency_parser(af.path):
+                        if full_path.stat().st_size > MAX_FILE_SIZE_BYTES:
+                            continue
                         deps = extract_file_dependencies(af.path, full_path.read_bytes())
                         if deps:
                             await persist_dependencies(session, project.id, deps)

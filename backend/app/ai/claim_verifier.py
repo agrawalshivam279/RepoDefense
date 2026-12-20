@@ -16,6 +16,7 @@ import litellm  # noqa: E402
 litellm.telemetry = False
 litellm.drop_params = True
 
+from app.ai.arch_defense_generator import resolve_llm_credentials  # noqa: E402
 from app.ai.llm import clean_json_response  # noqa: E402
 from app.ai.prompts import (  # noqa: E402
     CLAIM_VERIFICATION_SYSTEM_PROMPT,
@@ -109,13 +110,13 @@ async def _call_llm_for_verification(
     base_url: Optional[str] = None,
 ) -> Optional[str]:
     """Invokes LiteLLM to verify a claim against provided code context."""
-    effective_key = api_key if api_key is not None else settings.FREELLMAPI_API_KEY
-    if not effective_key:
+    creds = resolve_llm_credentials(api_key, base_url)
+    if creds is None:
         logger.info("llm_api_key_not_configured_skipping_llm")
         return None
+    effective_key, effective_base = creds
 
     effective_model = model or settings.LLM_MODEL
-    effective_base = base_url or settings.FREELLMAPI_BASE_URL
     timeout = settings.LLM_TIMEOUT_SECONDS
 
     kwargs: dict[str, Any] = {

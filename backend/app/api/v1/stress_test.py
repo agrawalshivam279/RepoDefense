@@ -7,6 +7,7 @@ Endpoints:
   POST /api/v1/stress-test/sessions/{session_id}/respond
 """
 
+import asyncio
 import uuid
 from typing import List, Optional
 
@@ -50,6 +51,7 @@ __all__ = [
 
 logger = structlog.get_logger(__name__)
 router = APIRouter(tags=["Stress Test / What-If Mode"])
+_stress_session_locks: dict[str, asyncio.Lock] = {}
 
 
 async def _gather_evidence_context(project_id: uuid.UUID, db: AsyncSession) -> List[dict]:
@@ -229,63 +231,65 @@ async def submit_stress_defense_turn(
     db: AsyncSession = Depends(get_db),
 ) -> StressDefenseSessionState:
     """Evaluates candidate scaling mitigation and advances interview stage."""
-    session = stress_session_store.get(session_id)
-    if not session:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
-    await verify_project_ownership(session.project_id, current_user.id, db)
-    if session.stage == StressSessionStage.COMPLETED:
-        raise HTTPException(status_code=400, detail="Session is already completed")
+    lock = _stress_session_locks.setdefault(session_id, asyncio.Lock())
+    async with lock:
+        session = stress_session_store.get(session_id)
+        if not session:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+        await verify_project_ownership(session.project_id, current_user.id, db)
+        if session.stage == StressSessionStage.COMPLETED:
+            raise HTTPException(status_code=400, detail="Session is already completed")
 
-    session.turns.append(
-        StressDefenseTurn(role="candidate", content=payload.answer, stage=session.stage)
-    )
-    eval_out = await evaluate_stress_defense(
-        scenario=session.scenario,
-        candidate_answer=payload.answer,
-        stage=session.stage,
-        model=payload.model,
-        api_key=payload.api_key,
-        base_url=payload.base_url,
-    )
-
-    if (
-        session.stage == StressSessionStage.SCENARIO_ACTIVE
-        and eval_out.follow_up_constraint
-        and not eval_out.is_terminal
-    ):
-        session.stage = StressSessionStage.FOLLOW_UP_CONSTRAINED
-        session.current_turn_index += 1
         session.turns.append(
-            StressDefenseTurn(
-                role="interviewer",
-                content=(
-                    f"Defense Evaluation: {eval_out.feedback}\n\n"
-                    f"Secondary Constraint:\n{eval_out.follow_up_constraint}"
-                ),
-                stage=StressSessionStage.FOLLOW_UP_CONSTRAINED,
-                metadata={"depth_score": eval_out.depth_score},
-            )
+            StressDefenseTurn(role="candidate", content=payload.answer, stage=session.stage)
         )
-    else:
-        session.stage = StressSessionStage.COMPLETED
-        session.overall_score = float(eval_out.depth_score)
-        session.bottleneck_identified = eval_out.bottleneck_identified
-        session.feedback = eval_out.feedback
-        session.turns.append(
-            StressDefenseTurn(
-                role="system",
-                content=(
-                    f"Stress Defense Concluded. Score: {eval_out.depth_score}/10.\n"
-                    f"Feedback: {eval_out.feedback}"
-                ),
-                stage=StressSessionStage.COMPLETED,
-                metadata={
-                    "overall_score": eval_out.depth_score,
-                    "scaling_sound": eval_out.scaling_strategy_sound,
-                    "tradeoffs_acknowledged": eval_out.tradeoffs_acknowledged,
-                },
-            )
+        eval_out = await evaluate_stress_defense(
+            scenario=session.scenario,
+            candidate_answer=payload.answer,
+            stage=session.stage,
+            model=payload.model,
+            api_key=payload.api_key,
+            base_url=payload.base_url,
         )
 
-    stress_session_store[session_id] = session
-    return session
+        if (
+            session.stage == StressSessionStage.SCENARIO_ACTIVE
+            and eval_out.follow_up_constraint
+            and not eval_out.is_terminal
+        ):
+            session.stage = StressSessionStage.FOLLOW_UP_CONSTRAINED
+            session.current_turn_index += 1
+            session.turns.append(
+                StressDefenseTurn(
+                    role="interviewer",
+                    content=(
+                        f"Defense Evaluation: {eval_out.feedback}\n\n"
+                        f"Secondary Constraint:\n{eval_out.follow_up_constraint}"
+                    ),
+                    stage=StressSessionStage.FOLLOW_UP_CONSTRAINED,
+                    metadata={"depth_score": eval_out.depth_score},
+                )
+            )
+        else:
+            session.stage = StressSessionStage.COMPLETED
+            session.overall_score = float(eval_out.depth_score)
+            session.bottleneck_identified = eval_out.bottleneck_identified
+            session.feedback = eval_out.feedback
+            session.turns.append(
+                StressDefenseTurn(
+                    role="system",
+                    content=(
+                        f"Stress Defense Concluded. Score: {eval_out.depth_score}/10.\n"
+                        f"Feedback: {eval_out.feedback}"
+                    ),
+                    stage=StressSessionStage.COMPLETED,
+                    metadata={
+                        "overall_score": eval_out.depth_score,
+                        "scaling_sound": eval_out.scaling_strategy_sound,
+                        "tradeoffs_acknowledged": eval_out.tradeoffs_acknowledged,
+                    },
+                )
+            )
+
+        stress_session_store[session_id] = session
+        return session

@@ -1,5 +1,6 @@
 """Chaos scenario generator and SRE incident defense evaluation engine."""
 
+import html
 import json
 import uuid
 from typing import Any, Dict, List, Optional
@@ -14,6 +15,7 @@ from app.schemas.incident import (
     IncidentSeverity,
     IncidentStage,
 )
+from app.security.secrets import redact_secrets
 
 logger = structlog.get_logger(__name__)
 
@@ -176,9 +178,13 @@ async def generate_incident_scenarios(
     try:
         from litellm import acompletion
 
+        safe_evidence = html.escape(
+            redact_secrets(json.dumps(evidence_items[:8], indent=2)),
+            quote=True,
+        )
         prompt = (
             f"Generate {limit} realistic production incident scenarios based on code evidence.\n"
-            f"<code_evidence>\n{json.dumps(evidence_items[:8], indent=2)}\n</code_evidence>\n"
+            f"<code_evidence>\n{safe_evidence}\n</code_evidence>\n"
             f"Category Filter: {category.value if category else 'ANY'}\n"
             "Return JSON matching list of scenarios: title, category, severity, "
             "hypothetical_trigger, symptoms, grounded_target, incident_question, criteria."
